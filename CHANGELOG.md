@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+The release incorporates the up-to-date snapshot API contract as of 2026-08-11.
+
+### Added
+
+- Added the following methods to manage the backup schedule of a branch:
+  - `GetSnapshotSchedule`;
+  - `SetSnapshotSchedule`.
+- Added the types `BackupSchedule`, `BackupScheduleItem` and `SnapshotSchedule`.
+- Added the attributes `DiffSize` and `FullSize` to the type `Snapshot`.
+- Added the attribute `ExpiresAt` to the type `SnapshotUpdateRequestSnapshot` to manage the snapshot expiration
+  using the method `UpdateSnapshot`.
+
 ## [v0.16.0] - 2025-10-26
 
 ## Changed

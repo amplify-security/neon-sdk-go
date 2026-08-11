@@ -341,9 +341,8 @@ func (c Client) CreateProjectTransferRequest(projectID string, cfg *CreateProjec
 	return v, nil
 }
 
-// CreateSnapshot Create a snapshot from the specified branch using the provided parameters.
-// This endpoint may initiate an asynchronous operation.
-// **Note**: This endpoint is currently in Beta.
+// CreateSnapshot Creates a snapshot from the specified branch.
+// This operation may initiate an asynchronous process.
 func (c Client) CreateSnapshot(projectID string, branchID string, lsn *string, timestamp *string, name *string, expiresAt *string) (CreateSnapshotRespObj, error) {
 	var (
 		queryElements []string
@@ -492,8 +491,7 @@ func (c Client) DeleteProjectVPCEndpoint(projectID string, vpcEndpointID string)
 	return c.requestHandler(c.baseURL+"/projects/"+projectID+"/vpc_endpoints/"+vpcEndpointID, "DELETE", nil, nil)
 }
 
-// DeleteSnapshot Delete the specified snapshot.
-// **Note**: This endpoint is currently in Beta.
+// DeleteSnapshot Deletes the specified snapshot.
 func (c Client) DeleteSnapshot(projectID string, snapshotID string) error {
 	return c.requestHandler(c.baseURL+"/projects/"+projectID+"/snapshots/"+snapshotID, "DELETE", nil, nil)
 }
@@ -907,6 +905,15 @@ func (c Client) GetProjectOperation(projectID string, operationID string) (Opera
 	return v, nil
 }
 
+// GetSnapshotSchedule Returns the backup schedule for the specified branch, including the configured snapshot frequencies.
+func (c Client) GetSnapshotSchedule(projectID string, branchID string) (SnapshotSchedule, error) {
+	var v SnapshotSchedule
+	if err := c.requestHandler(c.baseURL+"/projects/"+projectID+"/branches/"+branchID+"/backup_schedule", "GET", nil, &v); err != nil {
+		return SnapshotSchedule{}, err
+	}
+	return v, nil
+}
+
 // GrantPermissionToProject Grants project access to the account associated with the specified email address
 func (c Client) GrantPermissionToProject(projectID string, cfg GrantPermissionToProjectRequest) (ProjectPermission, error) {
 	var v ProjectPermission
@@ -1179,8 +1186,8 @@ func (c Client) ListSharedProjects(cursor *string, limit *int, search *string, t
 	return v, nil
 }
 
-// ListSnapshots List the snapshots for the specified project.
-// **Note**: This endpoint is currently in Beta.
+// ListSnapshots Lists the snapshots for the specified project.
+// Each snapshot represents a point-in-time backup of the project data.
 func (c Client) ListSnapshots(projectID string) (ListSnapshotsRespObj, error) {
 	var v ListSnapshotsRespObj
 	if err := c.requestHandler(c.baseURL+"/projects/"+projectID+"/snapshots", "GET", nil, &v); err != nil {
@@ -1249,8 +1256,8 @@ func (c Client) RestoreProjectBranch(projectID string, branchID string, cfg Bran
 	return v, nil
 }
 
-// RestoreSnapshot Restore the specified snapshot to a new branch and optionally finalize the restore operation.
-// **Note**: This endpoint is currently in Beta.
+// RestoreSnapshot Restores the specified snapshot to a new branch,
+// and optionally finalizes the restore operation to replace the original branch.
 func (c Client) RestoreSnapshot(projectID string, snapshotID string, name *string, cfg *RestoreSnapshotReqObj) (RestoredSnapshot, error) {
 	var (
 		queryElements []string
@@ -1315,6 +1322,16 @@ func (c Client) SetDefaultProjectBranch(projectID string, branchID string) (Bran
 	var v BranchOperations
 	if err := c.requestHandler(c.baseURL+"/projects/"+projectID+"/branches/"+branchID+"/set_as_default", "POST", nil, &v); err != nil {
 		return BranchOperations{}, err
+	}
+	return v, nil
+}
+
+// SetSnapshotSchedule Updates the backup schedule for the specified branch.
+// The schedule defines how often automatic snapshots are created (for example, `daily` or `weekly`). Requires a paid plan.
+func (c Client) SetSnapshotSchedule(projectID string, branchID string, cfg BackupSchedule) (EmptyResponse, error) {
+	var v EmptyResponse
+	if err := c.requestHandler(c.baseURL+"/projects/"+projectID+"/branches/"+branchID+"/backup_schedule", "PUT", cfg, &v); err != nil {
+		return EmptyResponse{}, err
 	}
 	return v, nil
 }
@@ -1451,8 +1468,7 @@ func (c Client) UpdateProjectEndpoint(projectID string, endpointID string, cfg E
 	return v, nil
 }
 
-// UpdateSnapshot Update the specified snapshot.
-// **Note**: This endpoint is currently in Beta.
+// UpdateSnapshot Updates the specified snapshot.
 func (c Client) UpdateSnapshot(projectID string, snapshotID string, cfg SnapshotUpdateRequest) (UpdateSnapshotRespObj, error) {
 	var v UpdateSnapshotRespObj
 	if err := c.requestHandler(c.baseURL+"/projects/"+projectID+"/snapshots/"+snapshotID, "PATCH", cfg, &v); err != nil {
@@ -1598,6 +1614,26 @@ type AvailablePreloadLibrary struct {
 	IsExperimental bool   `json:"is_experimental"`
 	LibraryName    string `json:"library_name"`
 	Version        string `json:"version"`
+}
+
+type BackupSchedule struct {
+	// Schedule List of schedule entries defining the backup frequency. At least one entry is required.
+	Schedule []BackupScheduleItem `json:"schedule"`
+}
+
+type BackupScheduleItem struct {
+	// Day The day of the week or month to take the snapshot (if applicable).
+	Day *int `json:"day,omitempty"`
+	// Frequency How often to take snapshots. Known values: `daily`, `weekly`, `monthly`.
+	Frequency string `json:"frequency"`
+	// Hour The hour of the day to take the snapshot (if applicable).
+	Hour *int `json:"hour,omitempty"`
+	// Month The month of the year to take the snapshot (if applicable).
+	Month *int `json:"month,omitempty"`
+	// RetentionSeconds How long to keep a scheduled snapshot (in seconds) before it's automatically deleted.
+	// The default is 3024000 seconds (35 days), which is also the maximum.
+	// Manually created snapshots have no maximum retention: set their `expires_at` instead.
+	RetentionSeconds *int `json:"retention_seconds,omitempty"`
 }
 
 type BillingAccount struct {
@@ -3159,21 +3195,51 @@ type RolesResponse struct {
 }
 
 type Snapshot struct {
-	CreatedAt      string  `json:"created_at"`
-	ExpiresAt      *string `json:"expires_at,omitempty"`
-	ID             string  `json:"id"`
-	Lsn            *string `json:"lsn,omitempty"`
-	Manual         *bool   `json:"manual,omitempty"`
-	Name           string  `json:"name"`
+	// CreatedAt Timestamp when the snapshot was created, in RFC 3339 format (UTC).
+	CreatedAt string `json:"created_at"`
+	// DiffSize Incremental Postgres storage size in bytes since the previous scheduled snapshot, when the snapshot is billed on incremental (diff) usage.
+	//
+	// When absent, either the incremental size has not been calculated yet and the snapshot is not being charged, or the snapshot is charged at full logical size (in that case `full_size` is set).
+	DiffSize *int64 `json:"diff_size,omitempty"`
+	// ExpiresAt RFC 3339 timestamp when the snapshot expires and is eligible for deletion. Null if the snapshot does not have an expiry.
+	ExpiresAt *string `json:"expires_at,omitempty"`
+	// FullSize Full logical size of the snapshot in bytes at the time it was taken.
+	//
+	// When absent, the logical size has not been calculated yet and the snapshot is not being charged.
+	//
+	// When present, a value of 0 means the snapshot is not being charged.
+	FullSize *int64 `json:"full_size,omitempty"`
+	// ID The snapshot ID.
+	ID string `json:"id"`
+	// Lsn WAL position (Log Sequence Number) at which the snapshot was captured, in Postgres LSN format (for example, `0/3000000`).
+	Lsn *string `json:"lsn,omitempty"`
+	// Manual True if the snapshot was created manually rather than by a schedule.
+	Manual *bool `json:"manual,omitempty"`
+	// Name Human-readable label for the snapshot.
+	Name string `json:"name"`
+	// SourceBranchID Branch from which this snapshot was created.
 	SourceBranchID *string `json:"source_branch_id,omitempty"`
-	Timestamp      *string `json:"timestamp,omitempty"`
+	// Timestamp Point in time captured by the snapshot, in RFC 3339 format (UTC).
+	Timestamp *string `json:"timestamp,omitempty"`
+}
+
+type SnapshotSchedule struct {
+	BackupSchedule
 }
 
 type SnapshotUpdateRequest struct {
 	Snapshot SnapshotUpdateRequestSnapshot `json:"snapshot"`
 }
 
+// SnapshotUpdateRequestSnapshot Fields to update on the snapshot. Updatable fields include `name` and `expires_at`.
 type SnapshotUpdateRequestSnapshot struct {
+	// ExpiresAt The date and time when the snapshot will expire.
+	//
+	// Omit to leave the current expiration unchanged. Send `null` to
+	// clear the expiration so the snapshot never expires. A future
+	// timestamp sets the absolute expiration.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// Name Human-readable label for the snapshot.
 	Name *string `json:"name,omitempty"`
 }
 
